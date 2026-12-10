@@ -2,6 +2,7 @@ import { WorkoutDay, WorkoutLog, WorkoutProgram } from '@/src/types/workout';
 import { storage } from '@/src/utils/storage';
 import { Completions, dateKey, loadCompletions } from '@/src/utils/exerciseCompletion';
 import { DEFAULT_WORKOUT_PROGRAM } from '@/src/constants/defaultWorkout';
+import { daysForWeekday } from '@/src/utils/dayTools';
 
 // Workout streak rules (all dates are the phone's LOCAL calendar days):
 // - A day you trained counts: "Mark as Complete" was pressed (a workout log)
@@ -20,9 +21,20 @@ export const isRestDay = (day?: WorkoutDay | null): boolean => {
   return REST_WORDS.test(`${day.focus || ''} ${day.title || ''}`);
 };
 
-/** The program day scheduled on a date (program days start on Monday). */
+/** All program sessions scheduled on a date (supports AM/PM split days; Monday = 0). */
+export const daysForDate = (days: WorkoutDay[] | undefined, d: Date): WorkoutDay[] =>
+  daysForWeekday(days, (d.getDay() + 6) % 7);
+
+/** The primary program day scheduled on a date (program days start on Monday). */
 export const dayForDate = (days: WorkoutDay[] | undefined, d: Date): WorkoutDay | undefined =>
-  (days || [])[(d.getDay() + 6) % 7];
+  daysForDate(days, d)[0];
+
+/** True when all scheduled sessions on a date are rest/recovery days (or none exist). */
+export const isRestDate = (days: WorkoutDay[] | undefined, d: Date): boolean => {
+  const scheduled = daysForDate(days, d);
+  if (scheduled.length === 0) return true;
+  return scheduled.every(isRestDay);
+};
 
 /** Local dates (YYYY-MM-DD) with any training recorded: workout logs or ticks. */
 export const activeDates = (logs: WorkoutLog[] = [], completions: Completions = {}): Set<string> => {
@@ -63,7 +75,7 @@ export const computeStreak = (
   const statusOf = (d: Date): DayStatus => {
     const key = dateKey(d);
     if (active.has(key)) return 'trained';
-    if (isRestDay(dayForDate(days, d))) return 'rest';
+    if (isRestDate(days, d)) return 'rest';
     return key === todayKey ? 'pending' : 'missed';
   };
 

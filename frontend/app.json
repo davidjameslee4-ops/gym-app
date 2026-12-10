@@ -2,7 +2,7 @@
   "expo": {
     "name": "Gym Workout Tracker",
     "slug": "gym-workout-tracker",
-    "version": "1.0.0",
+    "version": "1.9.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "frontend",
@@ -26,7 +26,9 @@
         "READ_EXTERNAL_STORAGE",
         "WRITE_EXTERNAL_STORAGE",
         "READ_MEDIA_IMAGES"
-      ]
+      ],
+      "package": "com.abner.gymapp",
+      "versionCode": 12
     },
     "web": {
       "bundler": "metro",

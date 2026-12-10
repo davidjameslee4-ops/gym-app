@@ -13,7 +13,15 @@ import { useTheme } from '@/src/contexts/ThemeContext';
 import { storage } from '@/src/utils/storage';
 import { UserProfile, WorkoutProgram, WorkoutDay, WorkoutLog } from '@/src/types/workout';
 import { DEFAULT_WORKOUT_PROGRAM } from '@/src/constants/defaultWorkout';
-import { dayTitle, hasCustomTitle } from '@/src/utils/dayTools';
+import {
+  dayTitle,
+  hasCustomTitle,
+  daySessionLabel,
+  dayLogName,
+  daysForWeekday,
+  isSessionCompletedOnDate,
+  pickDefaultTodaySession,
+} from '@/src/utils/dayTools';
 import { useFocusEffect } from 'expo-router';
 import {
   Completions,
@@ -39,12 +47,12 @@ const MOTIVATIONAL_MESSAGES = [
 export default function HomeScreen() {
   const { colors } = useTheme();
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [todayWorkout, setTodayWorkout] = useState<WorkoutDay | null>(null);
+  const [todayWorkouts, setTodayWorkouts] = useState<WorkoutDay[]>([]);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [completions, setCompletions] = useState<Completions>({});
   const [activeProgram, setActiveProgram] = useState<WorkoutProgram | null>(null);
   const [logs, setLogs] = useState<WorkoutLog[]>([]);
   const [motivation, setMotivation] = useState('');
-  const [todayCompleted, setTodayCompleted] = useState(false);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -86,27 +94,37 @@ export default function HomeScreen() {
 
     setActiveProgram(active);
 
-    // Get today's workout based on day of week
-    // JS getDay(): Sun=0..Sat=6; our program days array starts on Monday (index 0)
-    const jsDay = new Date().getDay();
-    const dayIndex = (jsDay + 6) % 7;
-    const workout = active.days[dayIndex];
-    setTodayWorkout(workout);
+    // Get today's workout(s) based on day of week (supports AM & PM split days)
+    // JS getDay(): Sun=0..Sat=6; weekdayIndex starts on Monday (0)
+    const now = new Date();
+    const dayIndex = (now.getDay() + 6) % 7;
+    const sessions = daysForWeekday(active.days, dayIndex);
+    setTodayWorkouts(sessions);
     setCompletions(await loadCompletions());
 
     // Workout logs (streak is computed from logs + ticks + the schedule below)
-    const savedLogs = (await storage.getItem('workoutLogs', [])) as WorkoutLog[];
-    setLogs(savedLogs || []);
+    const savedLogs = ((await storage.getItem('workoutLogs', [])) as WorkoutLog[]) || [];
+    setLogs(savedLogs);
 
-    // Check if today's workout is already completed (local date, not UTC)
-    const today = dateKey();
-    const completedToday = (savedLogs || []).some(l => dateKey(new Date(l.date)) === today);
-    setTodayCompleted(completedToday);
+    setSelectedSessionId(prev => {
+      if (prev && sessions.some(s => s.id === prev)) return prev;
+      return pickDefaultTodaySession(sessions, savedLogs, now)?.id || null;
+    });
 
     // Set random motivational message
     const randomMessage = MOTIVATIONAL_MESSAGES[Math.floor(Math.random() * MOTIVATIONAL_MESSAGES.length)];
     setMotivation(randomMessage);
   };
+
+  const todayKeyStr = dateKey();
+  const todayWorkout =
+    todayWorkouts.find(d => d.id === selectedSessionId) || todayWorkouts[0] || null;
+  const todayCompleted = isSessionCompletedOnDate(
+    todayWorkout,
+    logs,
+    todayWorkouts.length,
+    todayKeyStr,
+  );
 
   // Rest / recovery days count; today only counts once done (it never breaks the streak).
   const streak = computeStreak(activeProgram?.days, logs, completions);
@@ -114,10 +132,11 @@ export default function HomeScreen() {
 
   const handleCompleteWorkout = async () => {
     if (!todayWorkout || !activeProgram || todayCompleted) return;
+    const sessionTag = todayWorkout.session ? `${todayWorkout.session} ` : '';
 
     Alert.alert(
       'Complete Workout',
-      'Mark today\'s workout as complete?',
+      `Mark today's ${sessionTag}workout as complete?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -128,7 +147,7 @@ export default function HomeScreen() {
               date: new Date().toISOString(),
               programId: activeProgram.id,
               dayId: todayWorkout.id,
-              dayName: hasCustomTitle(todayWorkout) ? `${dayTitle(todayWorkout)} (${todayWorkout.name})` : todayWorkout.name,
+              dayName: dayLogName(todayWorkout),
               focus: todayWorkout.focus,
               exercises: todayWorkout.exercises.map(e => ({
                 exerciseId: e.id,
@@ -141,13 +160,12 @@ export default function HomeScreen() {
               completed: true,
             };
 
-            const logs = await storage.getItem('workoutLogs', []) as WorkoutLog[];
-            const updatedLogs = [...logs, newLog];
+            const existingLogs = ((await storage.getItem('workoutLogs', [])) as WorkoutLog[]) || [];
+            const updatedLogs = [...existingLogs, newLog];
             await storage.setItem('workoutLogs', updatedLogs);
-            
-            setTodayCompleted(true);
+
             setLogs(updatedLogs);
-            Alert.alert('Great Job! 💪', 'Workout logged successfully!');
+            Alert.alert('Great Job! 💪', `${sessionTag ? `${todayWorkout.session} workout` : 'Workout'} logged successfully!`);
           },
         },
       ]
@@ -213,8 +231,10 @@ export default function HomeScreen() {
             <Text testID="home-today-title" style={[styles.workoutDay, { color: colors.primary }]}>
               {todayWorkout ? dayTitle(todayWorkout) : 'Rest Day'}
             </Text>
-            {todayWorkout && hasCustomTitle(todayWorkout) && (
-              <Text style={[styles.workoutWeekday, { color: colors.textSecondary }]}>{todayWorkout.name}</Text>
+            {todayWorkout && (hasCustomTitle(todayWorkout) || Boolean(todayWorkout.session)) && (
+              <Text testID="home-today-subtitle" style={[styles.workoutWeekday, { color: colors.textSecondary }]}>
+                {daySessionLabel(todayWorkout)}
+              </Text>
             )}
           </View>
           <View style={[styles.focusBadge, { backgroundColor: colors.primary + '20', borderColor: colors.primary }]}>
@@ -223,6 +243,51 @@ export default function HomeScreen() {
             </Text>
           </View>
         </View>
+
+        {todayWorkouts.length > 1 && (
+          <View
+            testID="home-session-switcher"
+            style={[styles.sessionSwitcher, { backgroundColor: colors.background, borderColor: colors.border }]}
+          >
+            {todayWorkouts.map((sessionDay, idx) => {
+              const active = sessionDay.id === todayWorkout?.id;
+              const done = isSessionCompletedOnDate(sessionDay, logs, todayWorkouts.length, todayKeyStr);
+              const label = sessionDay.session || `Session ${idx + 1}`;
+              const isAm = sessionDay.session === 'AM';
+              const isPm = sessionDay.session === 'PM';
+              const accent = isAm ? '#D97706' : isPm ? '#6366F1' : colors.primary;
+              return (
+                <TouchableOpacity
+                  key={sessionDay.id}
+                  testID={`home-session-${label}`}
+                  style={[
+                    styles.sessionTab,
+                    active && { backgroundColor: accent },
+                  ]}
+                  onPress={() => setSelectedSessionId(sessionDay.id)}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons
+                    name={isAm ? 'sunny' : isPm ? 'moon' : 'barbell'}
+                    size={16}
+                    color={active ? '#FFFFFF' : accent}
+                  />
+                  <Text style={[styles.sessionTabText, { color: active ? '#FFFFFF' : colors.text }]}>
+                    {label}
+                  </Text>
+                  {done && (
+                    <Ionicons
+                      testID={`home-session-done-${label}`}
+                      name="checkmark-circle"
+                      size={16}
+                      color={active ? '#FFFFFF' : colors.success}
+                    />
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
 
         {todayWorkout && todayWorkout.exercises.length > 0 ? (
           <View style={styles.exerciseList}>
@@ -286,8 +351,10 @@ export default function HomeScreen() {
               size={24}
               color="#FFFFFF"
             />
-            <Text style={styles.completeButtonText}>
-              {todayCompleted ? 'Workout Completed!' : 'Mark as Complete'}
+            <Text testID="complete-workout-label" style={styles.completeButtonText}>
+              {todayCompleted
+                ? todayWorkout.session ? `${todayWorkout.session} Workout Completed!` : 'Workout Completed!'
+                : todayWorkout.session ? `Mark ${todayWorkout.session} Complete` : 'Mark as Complete'}
             </Text>
           </TouchableOpacity>
         )}
@@ -419,6 +486,27 @@ const styles = StyleSheet.create({
   workoutWeekday: {
     fontSize: 12,
     marginTop: 2,
+  },
+  sessionSwitcher: {
+    flexDirection: 'row',
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 4,
+    gap: 6,
+    marginBottom: 16,
+  },
+  sessionTab: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 8,
+    gap: 6,
+  },
+  sessionTabText: {
+    fontSize: 14,
+    fontWeight: '700',
   },
   focusBadge: {
     paddingHorizontal: 12,

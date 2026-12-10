@@ -7,10 +7,14 @@ export interface Exercise {
   notes?: string;
 }
 
+export type WorkoutSession = 'AM' | 'PM';
+
 export interface WorkoutDay {
   id: string;
   /** Weekday / slot label (e.g. "Monday"). Stays with the slot when days are moved. */
   name: string;
+  /** Optional AM/PM session tag when a weekday is split into two workouts. */
+  session?: WorkoutSession;
   /** Optional custom name for the workout (e.g. "Leg day"). Travels with the workout. */
   title?: string;
   focus: string;

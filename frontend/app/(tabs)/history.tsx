@@ -22,6 +22,7 @@ export default function HistoryScreen() {
   const [logs, setLogs] = useState<WorkoutLog[]>([]);
   const [selectedDate, setSelectedDate] = useState('');
   const [selectedLog, setSelectedLog] = useState<WorkoutLog | null>(null);
+  const [selectedDayLogs, setSelectedDayLogs] = useState<WorkoutLog[]>([]);
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [markedDates, setMarkedDates] = useState<any>({});
   const [currentStreak, setCurrentStreak] = useState(0);
@@ -66,15 +67,18 @@ export default function HistoryScreen() {
 
   const handleDayPress = (day: any) => {
     setSelectedDate(day.dateString);
-    const log = logs.find(l => localDateKey(new Date(l.date)) === day.dateString);
-    if (log) {
-      setSelectedLog(log);
+    const matching = logs
+      .filter(l => localDateKey(new Date(l.date)) === day.dateString)
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    if (matching.length > 0) {
+      setSelectedDayLogs(matching);
+      setSelectedLog(matching[0]);
       setShowDetailModal(true);
     }
   };
 
   const getRecentLogs = () => {
-    return logs
+    return [...logs]
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
       .slice(0, 10);
   };
@@ -172,6 +176,7 @@ export default function HistoryScreen() {
                 key={log.id}
                 style={[styles.logCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
                 onPress={() => {
+                  setSelectedDayLogs([log]);
                   setSelectedLog(log);
                   setShowDetailModal(true);
                 }}
@@ -221,6 +226,37 @@ export default function HistoryScreen() {
                 <Ionicons name="close" size={28} color={colors.text} />
               </TouchableOpacity>
             </View>
+
+            {selectedDayLogs.length > 1 && (
+              <View style={styles.sessionPickerRow}>
+                {selectedDayLogs.map(item => {
+                  const active = item.id === selectedLog?.id;
+                  return (
+                    <TouchableOpacity
+                      key={item.id}
+                      style={[
+                        styles.sessionPickerPill,
+                        {
+                          borderColor: active ? colors.primary : colors.border,
+                          backgroundColor: active ? colors.primary : colors.background,
+                        },
+                      ]}
+                      onPress={() => setSelectedLog(item)}
+                    >
+                      <Text
+                        style={[
+                          styles.sessionPickerText,
+                          { color: active ? '#FFFFFF' : colors.text },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {item.dayName}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
 
             {selectedLog && (
               <ScrollView style={styles.modalBody}>
@@ -392,6 +428,22 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 24,
     fontWeight: 'bold',
+  },
+  sessionPickerRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  sessionPickerPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  sessionPickerText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   modalBody: {
     paddingHorizontal: 20,
