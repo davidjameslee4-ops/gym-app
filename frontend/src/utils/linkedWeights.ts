@@ -1,4 +1,5 @@
 import { WorkoutDay } from '@/src/types/workout';
+import { daySessionLabel } from '@/src/utils/dayTools';
 
 /**
  * Linked weights: the same exercise on different days shares one working weight.
@@ -46,7 +47,8 @@ export const linkWeightAcrossDays = (
       return { ...e, weight };
     });
     if (!changed) return d;
-    if (!updatedDays.includes(d.name)) updatedDays.push(d.name);
+    const label = daySessionLabel(d);
+    if (!updatedDays.includes(label)) updatedDays.push(label);
     return { ...d, exercises };
   });
   return { days: updatedDays.length ? next : days, updatedDays };
@@ -65,7 +67,7 @@ export const findLinkedWeight = (
       if (e.id === exceptExerciseId) continue;
       if (exerciseKey(e.name) !== key) continue;
       if (typeof e.weight === 'number' && !Number.isNaN(e.weight)) {
-        return { weight: e.weight, dayName: d.name };
+        return { weight: e.weight, dayName: daySessionLabel(d) };
       }
     }
   }

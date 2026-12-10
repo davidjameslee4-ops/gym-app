@@ -17,7 +17,18 @@ import { WorkoutProgram, WorkoutDay, Exercise } from '@/src/types/workout';
 import { DEFAULT_WORKOUT_PROGRAM } from '@/src/constants/defaultWorkout';
 import { useFocusEffect } from 'expo-router';
 import ExercisePicker from '@/src/components/ExercisePicker';
-import { dayTitle, hasCustomTitle, swapDays, renameDay } from '@/src/utils/dayTools';
+import {
+  dayTitle,
+  hasCustomTitle,
+  dayWeekdayIndex,
+  daySessionLabel,
+  canDuplicateDayForAmPm,
+  canRemoveSessionDay,
+  duplicateDayForAmPm,
+  removeSessionDay,
+  swapDays,
+  renameDay,
+} from '@/src/utils/dayTools';
 import {
   exerciseKey,
   findLinkedWeight,
@@ -251,7 +262,8 @@ export default function ScheduleScreen() {
     activeProgram.days.forEach(d => {
       d.exercises.forEach(e => {
         if (e.id === editingExercise?.id || exerciseKey(e.name) !== key) return;
-        if (!names.includes(d.name)) names.push(d.name);
+        const label = daySessionLabel(d);
+        if (!names.includes(label)) names.push(label);
       });
     });
     return names;
@@ -340,6 +352,44 @@ export default function ScheduleScreen() {
     );
     await savePrograms(updatedPrograms);
     closeDayMenu();
+  };
+
+  const handleDuplicateDay = async (index: number, copyExercises: boolean) => {
+    if (!activeProgram) return;
+    const result = duplicateDayForAmPm(activeProgram.days, index, { copyExercises });
+    if (!result.newDayId) return;
+    const updatedPrograms = programs.map(p =>
+      p.id === activeProgram.id ? { ...p, days: result.days } : p
+    );
+    await savePrograms(updatedPrograms);
+    setExpandedDay(result.newDayId);
+    closeDayMenu();
+  };
+
+  const handleRemoveSession = (index: number) => {
+    if (!activeProgram) return;
+    const target = activeProgram.days[index];
+    if (!target || !canRemoveSessionDay(activeProgram.days, index)) return;
+    const label = daySessionLabel(target);
+    Alert.alert(
+      'Remove Workout Session',
+      `Remove ${label}? Your other ${target.name} session will stay intact.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            const updatedPrograms = programs.map(p =>
+              p.id === activeProgram.id ? { ...p, days: removeSessionDay(p.days, index) } : p
+            );
+            await savePrograms(updatedPrograms);
+            if (expandedDay === target.id) setExpandedDay(null);
+            closeDayMenu();
+          },
+        },
+      ]
+    );
   };
 
   const handleMoveExercise = async (dayId: string, exerciseId: string, direction: 'up' | 'down' | 'top' | 'bottom') => {
@@ -482,30 +532,52 @@ export default function ScheduleScreen() {
       {/* Workout Days */}
       <ScrollView style={styles.daysContainer}>
         {activeProgram?.days.map((day, index) => {
-          const dayDate = dateKeyForDayIndex(index);
+          const wdIndex = dayWeekdayIndex(day, index);
+          const isToday = wdIndex === todayIndex;
+          const dayDate = dateKeyForDayIndex(wdIndex >= 0 ? wdIndex : index);
           const isDone = (exerciseId: string) => isCompleted(completions, dayDate, completionId(day.id, exerciseId));
           const doneCount = day.exercises.filter(e => isDone(e.id)).length;
           const allDone = day.exercises.length > 0 && doneCount === day.exercises.length;
+          const isAm = day.session === 'AM';
+          const isPm = day.session === 'PM';
+          const sessionColor = isAm ? '#D97706' : isPm ? '#6366F1' : colors.primary;
           return (
-          <View key={day.id} style={[styles.dayCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View key={day.id} testID={`day-card-${day.id}`} style={[styles.dayCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <TouchableOpacity
               style={styles.dayHeader}
               onPress={() => editingFocusDayId === day.id ? undefined : setExpandedDay(expandedDay === day.id ? null : day.id)}
               activeOpacity={editingFocusDayId === day.id ? 1 : 0.7}
             >
               <View style={styles.dayHeaderLeft}>
-                <View style={[styles.dayNumber, { backgroundColor: colors.primary }]}>
-                  <Text style={styles.dayNumberText}>{index + 1}</Text>
+                <View style={[styles.dayNumber, { backgroundColor: sessionColor }]}>
+                  {day.session ? (
+                    <Ionicons name={isAm ? 'sunny' : 'moon'} size={18} color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.dayNumberText}>{wdIndex >= 0 ? wdIndex + 1 : index + 1}</Text>
+                  )}
                 </View>
                 <View style={styles.dayHeaderTextWrap}>
-                  {(hasCustomTitle(day) || index === todayIndex) && (
+                  {(hasCustomTitle(day) || isToday || Boolean(day.session)) && (
                     <View style={styles.weekdayRow}>
                       {hasCustomTitle(day) && (
                         <Text testID={`day-weekday-${index}`} style={[styles.weekdayLabel, { color: colors.primary }]}>
                           {day.name.toUpperCase()}
                         </Text>
                       )}
-                      {index === todayIndex && (
+                      {day.session && (
+                        <View
+                          testID={`day-session-badge-${index}`}
+                          style={[
+                            styles.sessionBadge,
+                            { backgroundColor: sessionColor + '22', borderColor: sessionColor },
+                          ]}
+                        >
+                          <Text style={[styles.sessionBadgeText, { color: sessionColor }]}>
+                            {day.session}
+                          </Text>
+                        </View>
+                      )}
+                      {isToday && (
                         <View style={[styles.todayBadge, { backgroundColor: colors.primary + '25', borderColor: colors.primary }]}>
                           <Text style={[styles.todayBadgeText, { color: colors.primary }]}>TODAY</Text>
                         </View>
@@ -627,7 +699,7 @@ export default function ScheduleScreen() {
                     {doneCount > 0 && (
                       <TouchableOpacity
                         testID={`done-reset-${day.id}`}
-                        onPress={() => handleResetDone(index, day)}
+                        onPress={() => handleResetDone(wdIndex >= 0 ? wdIndex : index, day)}
                         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                       >
                         <Text style={[styles.resetText, { color: colors.primary }]}>Reset ticks</Text>
@@ -662,7 +734,7 @@ export default function ScheduleScreen() {
                         accessibilityRole="checkbox"
                         accessibilityState={{ checked: done }}
                         accessibilityLabel={done ? `Mark ${exercise.name} as not done` : `Mark ${exercise.name} as done`}
-                        onPress={() => handleToggleDone(index, day.id, exercise.id)}
+                        onPress={() => handleToggleDone(wdIndex >= 0 ? wdIndex : index, day.id, exercise.id)}
                         hitSlop={{ top: 10, bottom: 10, left: 10, right: 6 }}
                         style={styles.doneToggle}
                       >
@@ -778,9 +850,9 @@ export default function ScheduleScreen() {
               if (dayMenuMode === 'rename') {
                 return (
                   <>
-                    <Text style={[styles.modalTitle, { color: colors.text }]}>Rename {menuDay.name}</Text>
+                    <Text style={[styles.modalTitle, { color: colors.text }]}>Rename {daySessionLabel(menuDay)}</Text>
                     <Text style={[styles.dayMenuHint, { color: colors.textSecondary }]}>
-                      Give this workout a name, e.g. Leg day or Push. {menuDay.name} still shows above it.
+                      Give this workout a name, e.g. Leg day or Push. {daySessionLabel(menuDay)} still shows above it.
                     </Text>
                     <TextInput
                       testID="day-rename-input"
@@ -841,7 +913,7 @@ export default function ScheduleScreen() {
                           >
                             <View style={{ flex: 1 }}>
                               <Text style={[styles.dayMoveName, { color: colors.text }]}>
-                                {d.name}{i === todayIndex ? '  · today' : ''}
+                                {daySessionLabel(d)}{dayWeekdayIndex(d, i) === todayIndex ? '  · today' : ''}
                               </Text>
                               <Text style={[styles.dayMoveSub, { color: colors.textSecondary }]} numberOfLines={1}>
                                 Now: {hasCustomTitle(d) ? `${d.title} · ` : ''}{d.focus || 'Rest'} ({d.exercises.length})
@@ -863,11 +935,45 @@ export default function ScheduleScreen() {
                   </>
                 );
               }
+              const canDup = canDuplicateDayForAmPm(activeProgram.days, dayMenuIndex);
+              const canRem = canRemoveSessionDay(activeProgram.days, dayMenuIndex);
               return (
                 <>
                   <Text style={[styles.modalTitle, { color: colors.text }]}>{dayTitle(menuDay)}</Text>
-                  {hasCustomTitle(menuDay) && (
-                    <Text style={[styles.dayMenuHint, { color: colors.textSecondary }]}>{menuDay.name}</Text>
+                  {(hasCustomTitle(menuDay) || Boolean(menuDay.session)) && (
+                    <Text style={[styles.dayMenuHint, { color: colors.textSecondary }]}>
+                      {daySessionLabel(menuDay)}
+                    </Text>
+                  )}
+                  {canDup && (
+                    <>
+                      <TouchableOpacity
+                        testID="day-menu-duplicate-ampm"
+                        style={[styles.dayMenuAction, { borderColor: colors.primary, backgroundColor: colors.primary + '12' }]}
+                        onPress={() => handleDuplicateDay(dayMenuIndex, true)}
+                      >
+                        <Ionicons name="copy-outline" size={22} color={colors.primary} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.dayMenuActionText, { color: colors.text }]}>Duplicate for AM / PM</Text>
+                          <Text style={[styles.dayMoveSub, { color: colors.textSecondary }]}>
+                            Splits into AM & PM with exercises copied
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        testID="day-menu-add-blank-pm"
+                        style={[styles.dayMenuAction, { borderColor: colors.border, backgroundColor: colors.background }]}
+                        onPress={() => handleDuplicateDay(dayMenuIndex, false)}
+                      >
+                        <Ionicons name="moon-outline" size={22} color={colors.primary} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.dayMenuActionText, { color: colors.text }]}>Add blank PM workout</Text>
+                          <Text style={[styles.dayMoveSub, { color: colors.textSecondary }]}>
+                            Keep this as AM, start PM empty
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    </>
                   )}
                   <TouchableOpacity
                     testID="day-menu-move"
@@ -877,7 +983,7 @@ export default function ScheduleScreen() {
                     <Ionicons name="swap-vertical" size={22} color={colors.primary} />
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.dayMenuActionText, { color: colors.text }]}>Move to another day</Text>
-                      <Text style={[styles.dayMoveSub, { color: colors.textSecondary }]}>Swaps the two days</Text>
+                      <Text style={[styles.dayMoveSub, { color: colors.textSecondary }]}>Swaps the two slots</Text>
                     </View>
                   </TouchableOpacity>
                   <TouchableOpacity
@@ -894,6 +1000,23 @@ export default function ScheduleScreen() {
                       <Text style={[styles.dayMoveSub, { color: colors.textSecondary }]}>e.g. Leg day, Push</Text>
                     </View>
                   </TouchableOpacity>
+                  {canRem && (
+                    <TouchableOpacity
+                      testID="day-menu-remove-session"
+                      style={[styles.dayMenuAction, { borderColor: colors.error + '60', backgroundColor: colors.error + '10' }]}
+                      onPress={() => handleRemoveSession(dayMenuIndex)}
+                    >
+                      <Ionicons name="trash-outline" size={22} color={colors.error} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.dayMenuActionText, { color: colors.error }]}>
+                          Remove {menuDay.session || 'extra'} session
+                        </Text>
+                        <Text style={[styles.dayMoveSub, { color: colors.textSecondary }]}>
+                          Back to a single {menuDay.name} workout
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  )}
                   <View style={styles.modalActions}>
                     <TouchableOpacity
                       testID="day-menu-close"
@@ -1119,6 +1242,17 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 0.6,
+  },
+  sessionBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  sessionBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.7,
   },
   dayMenuButton: {
     width: 32,

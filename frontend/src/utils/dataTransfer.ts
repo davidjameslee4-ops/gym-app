@@ -14,7 +14,7 @@ import { gunzipSync, gzipSync, strFromU8, strToU8 } from 'fflate';
 
 import { emitDataChanged } from '@/src/utils/dataEvents';
 
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '1.9.0';
 export const EXPORT_FORMAT = 'gym-app-export';
 export const EXPORT_VERSION = 2;
 

@@ -14,11 +14,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DEFAULT_WORKOUT_PROGRAM } from '@/src/constants/defaultWorkout';
 import { WorkoutDay, WorkoutLog, WorkoutProgram } from '@/src/types/workout';
 import { BACKFILL_SAFETY_KEY, keepSafetyCopy } from '@/src/utils/dataTransfer';
-import { dayTitle, hasCustomTitle } from '@/src/utils/dayTools';
+import { dayLogName } from '@/src/utils/dayTools';
 import { emitDataChanged } from '@/src/utils/dataEvents';
 import { dateKey } from '@/src/utils/exerciseCompletion';
 import { storage } from '@/src/utils/storage';
-import { dayForDate } from '@/src/utils/streak';
+import { daysForDate } from '@/src/utils/streak';
 
 export const BACKFILL_FLAG = 'backfilled';
 /** The start the screen offers by default: the first day of the year he began. */
@@ -72,11 +72,18 @@ const loadLogs = async (): Promise<WorkoutLog[]> =>
 /** One log for a scheduled day, written the way "Mark as Complete" writes one, plus the backfill flag. */
 export const backfillLogFor = (program: WorkoutProgram, day: WorkoutDay, date: Date): WorkoutLog => ({
   id: `backfill-${dateKey(date)}-${day.id}`,
-  // Local noon, so the calendar day reads the same on any phone.
-  date: new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12, 0, 0).toISOString(),
+  // Local morning/evening/noon so the calendar day reads the same on any phone.
+  date: new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+    day.session === 'AM' ? 9 : day.session === 'PM' ? 17 : 12,
+    0,
+    0,
+  ).toISOString(),
   programId: program.id,
   dayId: day.id,
-  dayName: hasCustomTitle(day) ? `${dayTitle(day)} (${day.name})` : day.name,
+  dayName: dayLogName(day),
   focus: day.focus,
   exercises: day.exercises.map(e => ({
     exerciseId: e.id,
@@ -121,8 +128,8 @@ export const planBackfill = (
   const end = startOfLocalDay(to);
   for (let d = startOfLocalDay(from), i = 0; d <= end && i < MAX_DAYS; d = addLocalDays(d, 1), i++) {
     days++;
-    const day = dayForDate(program.days, d);
-    if (isEmptyDay(day)) {
+    const scheduled = daysForDate(program.days, d).filter(day => !isEmptyDay(day));
+    if (scheduled.length === 0) {
       restDays++;
       continue;
     }
@@ -130,7 +137,7 @@ export const planBackfill = (
       alreadyLogged++;
       continue;
     }
-    entries.push(backfillLogFor(program, day as WorkoutDay, d));
+    scheduled.forEach(day => entries.push(backfillLogFor(program, day, d)));
   }
   return { entries, days, alreadyLogged, restDays };
 };
